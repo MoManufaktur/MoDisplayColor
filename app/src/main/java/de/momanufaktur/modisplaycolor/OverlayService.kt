@@ -41,6 +41,7 @@ class OverlayService : Service() {
     private lateinit var controller: OverlayController
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> update() }
     private val handler = Handler(Looper.getMainLooper())
+    private var lastLocked = false
 
     // Nur im Modus „ausgewählte Apps": Vordergrund-App per Nutzungszugriff abfragen
     private val poll = object : Runnable {
@@ -71,7 +72,8 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_OFF) Prefs.setEnabled(this, false)
+        // Elternsperre: „Aus" in der Benachrichtigung wirkt nur ohne Sperre
+        if (intent?.action == ACTION_OFF && !ParentLock.isEnabled(this)) Prefs.setEnabled(this, false)
         update()
         return START_STICKY
     }
@@ -83,6 +85,11 @@ class OverlayService : Service() {
             controller.hide()
             stopSelf()
             return
+        }
+        val locked = ParentLock.isEnabled(this)
+        if (locked != lastLocked) {
+            lastLocked = locked
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
         }
         val active = AppRules.isActive(this, Foreground.pkg)
         controller.apply(if (active) st else st.copy(enabled = false))
@@ -119,30 +126,39 @@ class OverlayService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Farbfilter aktiv", NotificationManager.IMPORTANCE_MIN)
         )
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        val off = PendingIntent.getService(
-            this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_OFF),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_filter)
-            .setContentTitle("MoDisplayColor aktiv")
-            .setContentText("Farbfilter liegt über dem Display")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(
-                Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_filter), "Aus", off
-                ).build()
-            )
-            .build()
-
+        lastLocked = ParentLock.isEnabled(this)
+        val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, n)
         }
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val b = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_filter)
+            .setContentTitle("MoDisplayColor aktiv")
+            .setContentText(
+                if (ParentLock.isEnabled(this)) "Farbfilter aktiv · Elternsperre an"
+                else "Farbfilter liegt über dem Display"
+            )
+            .setContentIntent(open)
+            .setOngoing(true)
+        if (!ParentLock.isEnabled(this)) {
+            val off = PendingIntent.getService(
+                this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_OFF),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            b.addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_filter), "Aus", off
+                ).build()
+            )
+        }
+        return b.build()
     }
 }

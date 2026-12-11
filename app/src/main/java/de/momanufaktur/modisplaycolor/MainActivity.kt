@@ -11,11 +11,16 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -58,12 +63,28 @@ class MainActivity : Activity() {
     private lateinit var historyText: TextView
     private var syncing = false
 
+    // Elternsperre
+    private lateinit var mainView: View
+    private lateinit var lockInfo: TextView
+    private lateinit var setPwBtn: Button
+    private lateinit var removeLockBtn: Button
+    private lateinit var bioSwitch: Switch
+    private var lockShown = false
+    private var launchedExternal = false
+
+    companion object {
+        // überlebt Drehen des Displays, nicht aber das Verlassen der App
+        private var unlocked = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs.get(this)
         window.statusBarColor = bg
         window.navigationBarColor = bg
-        setContentView(buildUi())
+        mainView = buildUi()
+        // Bei aktiver Sperre die Einstellungen gar nicht erst kurz anzeigen
+        if (!ParentLock.isEnabled(this) || unlocked) setContentView(mainView)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -74,9 +95,264 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        refreshStatus()
+        launchedExternal = false
         FilterManager.apply(this)
+        if (ParentLock.isEnabled(this) && !unlocked) {
+            if (!lockShown) showLock()
+            return
+        }
+        if (lockShown) {
+            lockShown = false
+            setContentView(mainView)
+        }
+        refreshStatus()
     }
+
+    override fun onStop() {
+        super.onStop()
+        // App verlassen → wieder sperren (außer beim Drehen oder wenn wir selbst die Systemeinstellungen öffnen)
+        if (!isChangingConfigurations && !launchedExternal) unlocked = false
+    }
+
+    private fun openExternal(i: Intent) {
+        launchedExternal = true
+        startActivity(i)
+    }
+
+    // ---------- Sperrbildschirm ----------
+
+    private fun showLock() {
+        lockShown = true
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(28), dp(64), dp(28), dp(32))
+        }
+        root.addView(TextView(this).apply {
+            text = "🔒 Eltern-Bereich"
+            textSize = 26f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(fg)
+        })
+        root.addView(TextView(this).apply {
+            text = "Die Einstellungen von MoDisplayColor sind mit einem Passwort geschützt."
+            setTextColor(muted)
+            setPadding(0, dp(8), 0, dp(24))
+        })
+        val pw = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = "Passwort"
+            setTextColor(fg)
+            setHintTextColor(muted)
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            isSingleLine = true
+        }
+        root.addView(pw)
+        val msg = TextView(this).apply {
+            setTextColor(Color.parseColor("#FFB74D"))
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        val tryPw = {
+            val wait = ParentLock.waitSeconds(this)
+            if (wait > 0) {
+                msg.text = "Zu viele Fehlversuche – bitte noch $wait s warten."
+            } else if (ParentLock.check(this, pw.text.toString())) {
+                unlock()
+            } else {
+                pw.setText("")
+                val w2 = ParentLock.waitSeconds(this)
+                msg.text = if (w2 > 0) "Falsches Passwort. Gesperrt für $w2 s." else "Falsches Passwort."
+            }
+        }
+        pw.setOnEditorActionListener { _, _, _ -> tryPw(); true }
+        root.addView(button("Entsperren") { tryPw() })
+
+        val bioOn = ParentLock.biometricEnabled(this) && ParentLock.biometricAvailable(this)
+        if (bioOn) {
+            root.addView(button("Mit Fingerabdruck entsperren") { startBiometric(msg, { unlock() }, {}) })
+        }
+        root.addView(msg)
+        if (prefs.getBoolean(ParentLock.BIO_INVALIDATED, false)) {
+            msg.text = invalidatedText()
+        }
+        root.addView(TextView(this).apply {
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(0, dp(24), 0, 0)
+            text = "Passwort vergessen? Systemeinstellungen → Apps → MoDisplayColor → Speicher → " +
+                "„Daten löschen“. Dadurch werden alle Einstellungen der App zurückgesetzt."
+        })
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(bg)
+            addView(root)
+        })
+        if (bioOn) root.post { startBiometric(msg, { unlock() }, {}) }
+    }
+
+    private fun unlock() {
+        unlocked = true
+        lockShown = false
+        setContentView(mainView)
+        refreshStatus()
+    }
+
+    private fun invalidatedText() =
+        "Im System wurde ein neuer Fingerabdruck bzw. ein neues Gesicht hinzugefügt. Zur Sicherheit " +
+            "ist das Entsperren per Biometrie jetzt aus – bitte mit dem Passwort entsperren und die " +
+            "Biometrie in der Elternsperre neu aktivieren."
+
+    /** Biometrie-Abfrage, die an den Keystore-Schlüssel gebunden ist. */
+    private fun startBiometric(msg: TextView, onSuccess: () -> Unit, onFail: () -> Unit) {
+        if (Build.VERSION.SDK_INT < 29) return onFail()
+        val cipher = ParentLock.cipher(this)
+        if (cipher == null) {
+            msg.text = invalidatedText()
+            onFail()
+            return
+        }
+        val b = BiometricPrompt.Builder(this)
+            .setTitle("MoDisplayColor")
+            .setSubtitle("Eltern-Bereich entsperren")
+            .setNegativeButton("Passwort verwenden", mainExecutor) { _, _ -> onFail() }
+        if (Build.VERSION.SDK_INT >= 30) {
+            b.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        }
+        b.build().authenticate(
+            BiometricPrompt.CryptoObject(cipher),
+            CancellationSignal(),
+            mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    if (ParentLock.verify(result?.cryptoObject?.cipher)) onSuccess()
+                    else {
+                        msg.text = "Biometrie konnte nicht bestätigt werden."
+                        onFail()
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    onFail()
+                }
+            }
+        )
+    }
+
+    // ---------- Elternsperre in den Einstellungen ----------
+
+    private fun buildLockSection(root: LinearLayout) {
+        val s = section(root)
+        s.addView(label("🔒 Elternsperre"))
+        lockInfo = TextView(this).apply {
+            setTextColor(muted)
+            textSize = 13f
+        }
+        s.addView(lockInfo)
+        setPwBtn = button("Passwort festlegen") { passwordDialog() }
+        s.addView(setPwBtn)
+        bioSwitch = Switch(this).apply {
+            text = "Auch mit Fingerabdruck entsperren"
+            setTextColor(fg)
+            setPadding(0, dp(8), 0, dp(8))
+            setOnCheckedChangeListener { _, on ->
+                if (syncing) return@setOnCheckedChangeListener
+                if (on) enableBiometric() else {
+                    ParentLock.disableBiometric(this@MainActivity)
+                    refreshLock()
+                }
+            }
+        }
+        s.addView(bioSwitch)
+        removeLockBtn = button("Elternsperre entfernen") {
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Elternsperre entfernen?")
+                .setMessage("Danach kann jeder die Einstellungen ändern und den Filter ausschalten.")
+                .setPositiveButton("Entfernen") { _, _ ->
+                    ParentLock.removeLock(this)
+                    refreshLock()
+                }
+                .setNegativeButton("Abbrechen", null)
+                .show()
+        }
+        s.addView(removeLockBtn)
+    }
+
+    private fun passwordDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        fun field(h: String) = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = h
+            isSingleLine = true
+        }
+        val p1 = field("Neues Passwort (mind. 4 Zeichen)")
+        val p2 = field("Passwort wiederholen")
+        box.addView(p1)
+        box.addView(p2)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (ParentLock.isEnabled(this)) "Passwort ändern" else "Eltern-Passwort festlegen")
+            .setView(box)
+            .setPositiveButton("Speichern") { _, _ ->
+                val a = p1.text.toString()
+                when {
+                    a.length < 4 -> toast("Das Passwort braucht mindestens 4 Zeichen.")
+                    a != p2.text.toString() -> toast("Die Passwörter stimmen nicht überein.")
+                    else -> {
+                        ParentLock.setPassword(this, a)
+                        unlocked = true
+                        toast("Elternsperre aktiv. Beim nächsten Öffnen wird das Passwort abgefragt.")
+                        refreshLock()
+                    }
+                }
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun enableBiometric() {
+        try {
+            ParentLock.createKey()
+        } catch (_: Exception) {
+            toast("Biometrie konnte nicht eingerichtet werden. Ist im System ein Fingerabdruck hinterlegt?")
+            refreshLock()
+            return
+        }
+        startBiometric(lockInfo, {
+            ParentLock.setBiometricEnabled(this, true)
+            toast("Fingerabdruck-Entsperrung aktiv")
+            refreshLock()
+        }, {
+            ParentLock.disableBiometric(this)
+            refreshLock()
+        })
+    }
+
+    private fun refreshLock() {
+        val on = ParentLock.isEnabled(this)
+        val bioAvail = ParentLock.biometricAvailable(this)
+        val bioOn = ParentLock.biometricEnabled(this)
+        lockInfo.text = if (!on) {
+            "Aus. Lege ein Passwort fest, damit nur Eltern die Einstellungen ändern und den Filter " +
+                "ausschalten können."
+        } else {
+            "Aktiv: Die Einstellungen öffnen sich nur mit Passwort. Ausschalten über die Kachel und " +
+                "„Aus“ in der Benachrichtigung sind gesperrt." +
+                if (bioOn) "\n\nFingerabdruck: Fügt jemand in den Systemeinstellungen einen neuen " +
+                    "Fingerabdruck oder ein neues Gesicht hinzu, wird die Biometrie-Entsperrung automatisch " +
+                    "ungültig – dann geht es nur noch mit dem Passwort."
+                else if (!bioAvail && Build.VERSION.SDK_INT >= 29) "\n\nFür Fingerabdruck-Entsperrung " +
+                    "zuerst im System einen Fingerabdruck einrichten."
+                else ""
+        }
+        setPwBtn.text = if (on) "Passwort ändern" else "Passwort festlegen"
+        removeLockBtn.visibility = if (on) View.VISIBLE else View.GONE
+        bioSwitch.visibility = if (on && bioAvail) View.VISIBLE else View.GONE
+        syncing = true
+        bioSwitch.isChecked = bioOn
+        syncing = false
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 
     // ---------- UI ----------
 
@@ -105,7 +381,7 @@ class MainActivity : Activity() {
         statusText = TextView(this).apply { setTextColor(fg); textSize = 15f }
         status.addView(statusText)
         overlayBtn = button("Berechtigung „Über anderen Apps einblenden“ erteilen") {
-            startActivity(
+            openExternal(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
         }
@@ -160,7 +436,7 @@ class MainActivity : Activity() {
         appsBtn = button("Apps auswählen …") { showAppPicker() }
         where.addView(appsBtn)
         usageBtn = button("Nutzungszugriff erteilen (nötig, um die offene App zu erkennen)") {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            openExternal(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             Toast.makeText(this, "MoDisplayColor auswählen und Zugriff erlauben", Toast.LENGTH_LONG).show()
         }
         where.addView(usageBtn)
@@ -211,6 +487,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), 0, 0)
             text = "Ab Android 12 wirkt der Filter höchstens zu 80 %, damit Berührungen noch durchgehen."
         })
+
+        // --- Elternsperre ---
+        buildLockSection(root)
 
         // --- Optionen ---
         val opts = section(root)
@@ -347,6 +626,7 @@ class MainActivity : Activity() {
         val en = prefs.getBoolean(Prefs.ENABLED, false)
         if (enableSwitch.isChecked != en) enableSwitch.isChecked = en
         refreshApps()
+        refreshLock()
     }
 
     private fun refreshApps() {

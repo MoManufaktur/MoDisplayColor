@@ -18,6 +18,11 @@ class FilterTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val turnOn = !Prefs.state(this).enabled
+        // Elternsperre: Ausschalten nur über die App mit Passwort
+        if (!turnOn && ParentLock.isEnabled(this)) {
+            openApp()
+            return
+        }
         if (turnOn && !Settings.canDrawOverlays(this)) {
             openApp()
             return
