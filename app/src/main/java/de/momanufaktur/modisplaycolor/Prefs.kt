@@ -62,4 +62,9 @@ object Prefs {
     }
 
     fun autostart(c: Context): Boolean = get(c).getBoolean(AUTOSTART, true)
+
+    const val PRESET = "preset_name"
+
+    /** Name der gewählten Färbung (Vorlage oder „Eigene“). */
+    fun presetName(c: Context): String = get(c).getString(PRESET, null) ?: "Nachtlicht"
 }

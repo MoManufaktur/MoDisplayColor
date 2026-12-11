@@ -74,7 +74,7 @@ class MainActivity : Activity() {
 
     companion object {
         // überlebt Drehen des Displays, nicht aber das Verlassen der App
-        private var unlocked = false
+        var unlocked = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +82,7 @@ class MainActivity : Activity() {
         prefs = Prefs.get(this)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        Stats.inc(this, "app_geoeffnet")
         mainView = buildUi()
         // Bei aktiver Sperre die Einstellungen gar nicht erst kurz anzeigen
         if (!ParentLock.isEnabled(this) || unlocked) setContentView(mainView)
@@ -156,8 +157,10 @@ class MainActivity : Activity() {
             if (wait > 0) {
                 msg.text = "Zu viele Fehlversuche – bitte noch $wait s warten."
             } else if (ParentLock.check(this, pw.text.toString())) {
+                Stats.inc(this, "entsperrt_passwort")
                 unlock()
             } else {
+                Stats.inc(this, "passwort_falsch")
                 pw.setText("")
                 val w2 = ParentLock.waitSeconds(this)
                 msg.text = if (w2 > 0) "Falsches Passwort. Gesperrt für $w2 s." else "Falsches Passwort."
@@ -168,7 +171,7 @@ class MainActivity : Activity() {
 
         val bioOn = ParentLock.biometricEnabled(this) && ParentLock.biometricAvailable(this)
         if (bioOn) {
-            root.addView(button("Mit Fingerabdruck entsperren") { startBiometric(msg, { unlock() }, {}) })
+            root.addView(button("Mit Fingerabdruck entsperren") { startBiometric(msg, { Stats.inc(this, "entsperrt_finger"); unlock() }, {}) })
         }
         root.addView(msg)
         if (prefs.getBoolean(ParentLock.BIO_INVALIDATED, false)) {
@@ -185,7 +188,7 @@ class MainActivity : Activity() {
             setBackgroundColor(bg)
             addView(root)
         })
-        if (bioOn) root.post { startBiometric(msg, { unlock() }, {}) }
+        if (bioOn) root.post { startBiometric(msg, { Stats.inc(this, "entsperrt_finger"); unlock() }, {}) }
     }
 
     private fun unlock() {
@@ -488,6 +491,17 @@ class MainActivity : Activity() {
             text = "Ab Android 12 wirkt der Filter höchstens zu 80 %, damit Berührungen noch durchgehen."
         })
 
+        // --- Statistik ---
+        val stats = section(root)
+        stats.addView(label("📊 Statistik"))
+        stats.addView(TextView(this).apply {
+            setTextColor(muted)
+            textSize = 13f
+            text = "Wie lange welche App genutzt wird – mit und ohne Filter, nach Färbung, über 3–12 Monate, " +
+                "plus Zufallsvergleich und Zähler."
+        })
+        stats.addView(button("Statistik öffnen") { openExternal(Intent(this, StatsActivity::class.java)) })
+
         // --- Elternsperre ---
         buildLockSection(root)
 
@@ -552,7 +566,7 @@ class MainActivity : Activity() {
             setColor(c)
             setStroke(dp(1), Color.parseColor("#44FFFFFF"))
         }
-        setOnClickListener { pickPreset(c) }
+        setOnClickListener { pickPreset(name, c) }
     }
 
     private fun slider(
@@ -568,7 +582,14 @@ class MainActivity : Activity() {
                     if (fromUser && !syncing) onChange(p)
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {
+                    if (name == "Rot" || name == "Grün" || name == "Blau") {
+                        Stats.inc(this@MainActivity, "farbwechsel")
+                        Stats.inc(this@MainActivity, "farbwahl_Eigene")
+                    } else {
+                        Stats.inc(this@MainActivity, "staerke_geaendert")
+                    }
+                }
             })
         }
         parent.addView(tv)
@@ -578,8 +599,10 @@ class MainActivity : Activity() {
 
     // ---------- Logik ----------
 
-    private fun pickPreset(c: Int) {
-        prefs.edit().putInt(Prefs.COLOR, c).apply()
+    private fun pickPreset(name: String, c: Int) {
+        prefs.edit().putInt(Prefs.COLOR, c).putString(Prefs.PRESET, name).apply()
+        Stats.inc(this, "farbwechsel")
+        Stats.inc(this, "farbwahl_$name")
         syncing = true
         rBar.progress = Color.red(c)
         gBar.progress = Color.green(c)
@@ -590,6 +613,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveRgb() {
+        prefs.edit().putString(Prefs.PRESET, "Eigene").apply()
         prefs.edit().putInt(Prefs.COLOR, Color.rgb(rBar.progress, gBar.progress, bBar.progress)).apply()
         updatePreview()
     }
@@ -601,6 +625,7 @@ class MainActivity : Activity() {
             return
         }
         Prefs.setEnabled(this, on)
+        Stats.inc(this, if (on) "filter_an" else "filter_aus")
         FilterManager.apply(this)
         refreshStatus()
     }

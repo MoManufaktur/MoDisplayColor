@@ -45,6 +45,19 @@ object AppRules {
         }
     }
 
+    private var launcherPkg: String? = null
+
+    /** Startbildschirm (wird in der Statistik nicht als App gezählt). */
+    fun isLauncher(c: Context, pkg: String): Boolean {
+        val home = launcherPkg ?: try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            c.packageManager.resolveActivity(i, 0)?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }?.also { launcherPkg = it }
+        return pkg == home
+    }
+
     fun label(c: Context, pkg: String): String = try {
         val pm = c.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()

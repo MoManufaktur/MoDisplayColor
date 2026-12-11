@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
@@ -43,21 +44,30 @@ class OverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastLocked = false
 
-    // Nur im Modus „ausgewählte Apps": Vordergrund-App per Nutzungszugriff abfragen
+    private lateinit var tracker: Stats.Tracker
+    private var lastFilterOn = false
+
+    // Jede Sekunde: Vordergrund-App erkennen, Statistik fortschreiben, Overlay prüfen
     private val poll = object : Runnable {
         override fun run() {
-            if (AppRules.needsForeground(this@OverlayService)) {
-                val pkg = ForegroundDetector.current(this@OverlayService)
-                if (pkg != null && pkg != Foreground.pkg) {
-                    Foreground.pkg = pkg
-                    update()
-                }
+            val ctx = this@OverlayService
+            if (ForegroundDetector.hasAccess(ctx)) {
+                ForegroundDetector.current(ctx)?.let { Foreground.pkg = it }
             }
-            // Selbstheilung: falls das Overlay vom System entfernt wurde, neu anlegen
-            if (::controller.isInitialized) update()
+            // Display aus → keine App im Vordergrund (Sitzung endet)
+            val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            val current = if (interactive && ForegroundDetector.hasAccess(ctx)) Foreground.pkg else null
+            tracker.tick(current)
+            // Selbstheilung + Zufallsvergleich: Overlay passend setzen
+            update()
             handler.postDelayed(this, POLL_MS)
         }
     }
+
+    /** Dienst wird gebraucht für den Filter und/oder die Statistik. */
+    private fun needed(st: FilterState): Boolean =
+        (st.enabled && Settings.canDrawOverlays(this)) ||
+            (Stats.trackingEnabled(this) && ForegroundDetector.hasAccess(this))
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,6 +76,8 @@ class OverlayService : Service() {
         running = true
         startAsForeground()
         controller = OverlayController(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, MAX_ALPHA)
+        tracker = Stats.Tracker(this)
+        Stats.inc(this, "dienst_start")
         Prefs.get(this).registerOnSharedPreferenceChangeListener(listener)
         handler.post(poll)
         update()
@@ -79,20 +91,25 @@ class OverlayService : Service() {
     }
 
     private fun update() {
-        if (!::controller.isInitialized) return
+        if (!::controller.isInitialized || !::tracker.isInitialized) return
         val st = Prefs.state(this)
-        if (!st.enabled || !Settings.canDrawOverlays(this)) {
+        if (!needed(st)) {
+            tracker.finish()
             controller.hide()
             stopSelf()
             return
         }
         val locked = ParentLock.isEnabled(this)
-        if (locked != lastLocked) {
+        val filterOn = st.enabled
+        if (locked != lastLocked || filterOn != lastFilterOn) {
             lastLocked = locked
+            lastFilterOn = filterOn
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
         }
-        val active = AppRules.isActive(this, Foreground.pkg)
-        controller.apply(if (active) st else st.copy(enabled = false))
+        val visible = st.enabled && Settings.canDrawOverlays(this) &&
+            AppRules.isActive(this, Foreground.pkg) && tracker.filterAllowed()
+        controller.apply(if (visible) st else st.copy(enabled = false))
+        tracker.visible = visible
     }
 
     /** App aus der Übersicht weggewischt → Dienst kurz danach neu starten, solange der Filter an ist. */
@@ -102,7 +119,7 @@ class OverlayService : Service() {
     }
 
     private fun scheduleRestart() {
-        if (!Prefs.state(this).enabled) return
+        if (!needed(Prefs.state(this))) return
         try {
             val pi = PendingIntent.getForegroundService(
                 this, 7, Intent(this, OverlayService::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -115,6 +132,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        if (::tracker.isInitialized) tracker.finish()
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(listener)
         if (::controller.isInitialized) controller.hide()
         running = false
@@ -127,6 +145,7 @@ class OverlayService : Service() {
             NotificationChannel(CHANNEL, "Farbfilter aktiv", NotificationManager.IMPORTANCE_MIN)
         )
         lastLocked = ParentLock.isEnabled(this)
+        lastFilterOn = Prefs.state(this).enabled
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -143,12 +162,15 @@ class OverlayService : Service() {
             .setSmallIcon(R.drawable.ic_filter)
             .setContentTitle("MoDisplayColor aktiv")
             .setContentText(
-                if (ParentLock.isEnabled(this)) "Farbfilter aktiv · Elternsperre an"
-                else "Farbfilter liegt über dem Display"
+                when {
+                    !Prefs.state(this).enabled -> "Filter aus · Statistik läuft"
+                    ParentLock.isEnabled(this) -> "Farbfilter aktiv · Elternsperre an"
+                    else -> "Farbfilter liegt über dem Display"
+                }
             )
             .setContentIntent(open)
             .setOngoing(true)
-        if (!ParentLock.isEnabled(this)) {
+        if (!ParentLock.isEnabled(this) && Prefs.state(this).enabled) {
             val off = PendingIntent.getService(
                 this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_OFF),
                 PendingIntent.FLAG_IMMUTABLE

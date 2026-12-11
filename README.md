@@ -7,6 +7,9 @@ Android-App (Kotlin, ohne Fremdbibliotheken), die einen frei wählbaren Farbfilt
 - Eigene Farbe per Rot/Grün/Blau-Regler
 - Farbstärke (0–100 %) und Abdunkeln (0–90 %, nie komplett schwarz); ab Android 12 max. 80 % Deckkraft, damit Berührungen durchgehen
 - **Wo färben?** Überall · nur in ausgewählten Apps · überall außer in ausgewählten Apps (offene App wird über den Nutzungszugriff erkannt)
+- **Statistik:** Ø Nutzungsdauer pro App mit und ohne Filter, nach Färbung (Vorlage, Stärke, Abdunkeln), Nutzung pro App über 3/6/9/12 Monate, Zähler für alle Ereignisse, CSV-Export
+- **Zufallsvergleich:** pro App-Sitzung entscheidet der Zufall (50 : 50), ob der Filter an ist – für einen fairen Vergleich
+- **Elternsperre:** Passwort, optional Fingerabdruck (wird bei neu hinzugefügter Biometrie automatisch ungültig)
 - Kachel „Farbfilter“ in den Schnelleinstellungen
 - Startet nach Neustart automatisch wieder (abschaltbar)
 
