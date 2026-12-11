@@ -1,5 +1,6 @@
 package de.momanufaktur.modisplaycolor
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 
@@ -50,6 +52,8 @@ class OverlayService : Service() {
                     update()
                 }
             }
+            // Selbstheilung: falls das Overlay vom System entfernt wurde, neu anlegen
+            if (::controller.isInitialized) update()
             handler.postDelayed(this, POLL_MS)
         }
     }
@@ -82,6 +86,24 @@ class OverlayService : Service() {
         }
         val active = AppRules.isActive(this, Foreground.pkg)
         controller.apply(if (active) st else st.copy(enabled = false))
+    }
+
+    /** App aus der Übersicht weggewischt → Dienst kurz danach neu starten, solange der Filter an ist. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        scheduleRestart()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun scheduleRestart() {
+        if (!Prefs.state(this).enabled) return
+        try {
+            val pi = PendingIntent.getForegroundService(
+                this, 7, Intent(this, OverlayService::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            getSystemService(AlarmManager::class.java)
+                ?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1500, pi)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {

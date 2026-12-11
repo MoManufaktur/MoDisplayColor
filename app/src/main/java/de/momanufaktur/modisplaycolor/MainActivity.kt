@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var appsText: TextView
     private lateinit var appsBtn: Button
     private lateinit var usageBtn: Button
+    private lateinit var historyText: TextView
     private var syncing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,6 +164,12 @@ class MainActivity : Activity() {
             Toast.makeText(this, "MoDisplayColor auswählen und Zugriff erlauben", Toast.LENGTH_LONG).show()
         }
         where.addView(usageBtn)
+        historyText = TextView(this).apply {
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(0, dp(8), 0, 0)
+        }
+        where.addView(historyText)
 
         // --- Farben ---
         val colors = section(root)
@@ -350,9 +357,13 @@ class MainActivity : Activity() {
         if (!needsApps) {
             appsText.text = ""
             appsText.visibility = View.GONE
+            historyText.visibility = View.GONE
             return
         }
         appsText.visibility = View.VISIBLE
+        val hist = ForegroundDetector.history.toList()
+        historyText.visibility = if (hist.isEmpty()) View.GONE else View.VISIBLE
+        historyText.text = "Zuletzt erkannte Apps:\n" + hist.joinToString("\n")
         val names = AppRules.selected(this).map { AppRules.label(this, it) }.sortedBy { it.lowercase() }
         val prefix = if (AppRules.mode(this) == AppRules.ONLY) "Färbt nur in: " else "Färbt nicht in: "
         appsText.text = if (names.isEmpty()) "$prefix– noch keine App ausgewählt"

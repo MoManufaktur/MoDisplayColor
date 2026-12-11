@@ -22,6 +22,8 @@ class OverlayController(
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var view: View? = null
     private var params: WindowManager.LayoutParams? = null
+    private var lastColor: Int? = null
+    private var createdAt = 0L
 
     fun apply(state: FilterState) {
         val alpha = state.windowAlpha().coerceAtMost(maxAlpha)
@@ -29,8 +31,16 @@ class OverlayController(
             hide()
             return
         }
+        // Vom System entferntes Overlay erkennen (nach kurzer Anlaufzeit) und neu anlegen
+        view?.let {
+            if (!it.isAttachedToWindow && System.currentTimeMillis() - createdAt > 2000) hide()
+        }
         val v = view ?: create() ?: return
-        v.setBackgroundColor(state.drawColor())
+        val color = state.drawColor()
+        if (color != lastColor) {
+            v.setBackgroundColor(color)
+            lastColor = color
+        }
         val p = params ?: return
         if (p.alpha != alpha) {
             p.alpha = alpha
@@ -50,6 +60,7 @@ class OverlayController(
         }
         view = null
         params = null
+        lastColor = null
     }
 
     @Suppress("DEPRECATION")
@@ -90,6 +101,7 @@ class OverlayController(
             wm.addView(v, p)
             view = v
             params = p
+            createdAt = System.currentTimeMillis()
             v
         } catch (_: Exception) {
             null
