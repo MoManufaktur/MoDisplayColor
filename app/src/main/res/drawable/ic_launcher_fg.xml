@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Display-Umriss -->
+    <path
+        android:fillColor="#FFECEFF1"
+        android:pathData="M38,26h32a4,4 0,0 1,4 4v48a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-48a4,4 0,0 1,4 -4z" />
+    <!-- Farbfilter-Fläche (warm) -->
+    <path
+        android:fillColor="#CCFF8C00"
+        android:pathData="M38,30h32v46h-32z" />
+    <path
+        android:fillColor="#99E53935"
+        android:pathData="M38,53h32v23h-32z" />
+</vector>
