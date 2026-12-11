@@ -89,14 +89,19 @@ object ParentLock {
 
     fun biometricAvailable(c: Context): Boolean {
         if (Build.VERSION.SDK_INT < 29) return false
-        val bm = c.getSystemService(BiometricManager::class.java) ?: return false
-        val r = if (Build.VERSION.SDK_INT >= 30) {
-            bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-        } else {
-            @Suppress("DEPRECATION")
-            bm.canAuthenticate()
+        return try {
+            val bm = c.getSystemService(BiometricManager::class.java) ?: return false
+            val r = if (Build.VERSION.SDK_INT >= 30) {
+                bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            } else {
+                @Suppress("DEPRECATION")
+                bm.canAuthenticate()
+            }
+            r == BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Exception) {
+            // z. B. fehlende Berechtigung oder Hersteller-Eigenheit: dann eben nur Passwort
+            false
         }
-        return r == BiometricManager.BIOMETRIC_SUCCESS
     }
 
     fun biometricEnabled(c: Context) = Prefs.get(c).getBoolean(BIO, false)

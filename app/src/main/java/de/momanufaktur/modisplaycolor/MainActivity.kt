@@ -83,6 +83,8 @@ class MainActivity : Activity() {
         prefs = Prefs.get(this)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        // Absturz beim letzten Mal? Erst den Bericht zeigen (noch bevor irgendetwas anderes startet)
+        if (showLastCrash()) return
         Stats.inc(this, "app_geoeffnet")
         Donate.beforeExternal = { launchedExternal = true }
         donateChecked = savedInstanceState != null
@@ -99,6 +101,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (crashShown) return
         launchedExternal = false
         FilterManager.apply(this)
         if (ParentLock.isEnabled(this) && !unlocked) {
@@ -124,6 +127,54 @@ class MainActivity : Activity() {
         super.onStop()
         // App verlassen → wieder sperren (außer beim Drehen oder wenn wir selbst die Systemeinstellungen öffnen)
         if (!isChangingConfigurations && !launchedExternal) unlocked = false
+    }
+
+    private var crashShown = false
+
+    /** Zeigt einen Absturzbericht als eigene Seite. @return true, wenn einer angezeigt wird. */
+    private fun showLastCrash(): Boolean {
+        val f = App.crashFile(this)
+        if (!f.exists()) return false
+        val report = try { f.readText() } catch (_: Exception) { "" }
+        if (report.isBlank()) { f.delete(); return false }
+        crashShown = true
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(40), dp(20), dp(32))
+        }
+        root.addView(TextView(this).apply {
+            text = "MoDisplayColor ist beim letzten Mal abgestürzt"
+            textSize = 22f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(fg)
+        })
+        root.addView(TextView(this).apply {
+            text = "Bitte den Fehlerbericht kopieren und an Claude schicken (in den Chat einfügen). " +
+                "Danach mit „Weiter“ die App normal öffnen."
+            setTextColor(muted)
+            setPadding(0, dp(8), 0, dp(12))
+        })
+        root.addView(button("Kopieren") {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("MoDisplayColor Fehler", report))
+            toast("Fehlerbericht kopiert")
+        })
+        root.addView(button("Weiter") {
+            f.delete()
+            recreate()
+        })
+        root.addView(TextView(this).apply {
+            text = report.take(4000)
+            textSize = 11f
+            setTextColor(muted)
+            setTextIsSelectable(true)
+            setPadding(0, dp(16), 0, 0)
+        })
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(bg)
+            addView(root)
+        })
+        return true
     }
 
     private fun openExternal(i: Intent) {
@@ -231,7 +282,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) {
             b.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
         }
-        b.build().authenticate(
+        try { b.build().authenticate(
             BiometricPrompt.CryptoObject(cipher),
             CancellationSignal(),
             mainExecutor,
@@ -248,7 +299,10 @@ class MainActivity : Activity() {
                     onFail()
                 }
             }
-        )
+        ) } catch (_: Exception) {
+            msg.text = "Fingerabdruck ist gerade nicht verfügbar – bitte mit Passwort entsperren."
+            onFail()
+        }
     }
 
     // ---------- Elternsperre in den Einstellungen ----------
