@@ -535,6 +535,15 @@ class MainActivity : Activity() {
             text = "„Farben dämpfen“ legt ein neutrales Grau darüber: knallige Farben werden blasser, " +
                 "ohne dass sich der Farbton verschiebt. Mit „Farbstärke“ einstellen, wie stark."
         })
+        colors.addView(TextView(this).apply {
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(0, dp(6), 0, 0)
+            text = "Abends eher Rot, Nachtlicht oder Sepia – Blau und Violett machen wacher."
+        })
+        colors.addView(button("ℹ️ Wie wirken Farben? (mit Studien)") {
+            openExternal(Intent(this, ColorInfoActivity::class.java))
+        })
         colors.addView(label("Eigene Farbe"))
         val col = prefs.getInt(Prefs.COLOR, Prefs.DEFAULT_COLOR)
         rBar = slider(colors, "Rot", 255, Color.red(col), "") { saveRgb() }
