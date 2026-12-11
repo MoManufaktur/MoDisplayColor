@@ -2,6 +2,4 @@
 <resources>
     <string name="app_name">MoDisplayColor</string>
     <string name="tile_label">Farbfilter</string>
-    <string name="a11y_label">MoDisplayColor – Farbfilter</string>
-    <string name="a11y_description">MoDisplayColor nutzt diese Bedienungshilfe nur, um den Farbfilter über das ganze Display zu legen – auch über Statusleiste, Navigationsleiste und Sperrbildschirm. Außerdem erkennt sie, welche App gerade geöffnet ist, damit der Filter in Banking-Apps automatisch pausiert. Es werden keine Bildschirminhalte gelesen, keine Eingaben ausgewertet und keine Daten gesendet.</string>
 </resources>

@@ -17,7 +17,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
 
-/** Modus „Overlay-Berechtigung": Vordergrunddienst mit Benachrichtigung. */
+/** Vordergrunddienst, der das Farbfilter-Overlay hält. */
 class OverlayService : Service() {
 
     companion object {
@@ -26,7 +26,7 @@ class OverlayService : Service() {
         const val ACTION_OFF = "de.momanufaktur.modisplaycolor.OFF"
         private const val CHANNEL = "filter"
         private const val NOTIF_ID = 1
-        private const val POLL_MS = 1200L
+        private const val POLL_MS = 1000L
 
         // Android 12+: Berührungen gehen nur durch Overlays mit Alpha ≤ 0,8 hindurch.
         const val MAX_ALPHA = 0.8f
@@ -40,13 +40,15 @@ class OverlayService : Service() {
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> update() }
     private val handler = Handler(Looper.getMainLooper())
 
-    // Auto-Pause im Overlay-Modus: Vordergrund-App per Nutzungszugriff abfragen
+    // Nur im Modus „ausgewählte Apps": Vordergrund-App per Nutzungszugriff abfragen
     private val poll = object : Runnable {
         override fun run() {
-            val pkg = ForegroundDetector.current(this@OverlayService)
-            if (pkg != null && !AppRules.isIgnoredWindow(this@OverlayService, pkg) && pkg != Foreground.pkg) {
-                Foreground.pkg = pkg
-                update()
+            if (AppRules.needsForeground(this@OverlayService)) {
+                val pkg = ForegroundDetector.current(this@OverlayService)
+                if (pkg != null && pkg != Foreground.pkg) {
+                    Foreground.pkg = pkg
+                    update()
+                }
             }
             handler.postDelayed(this, POLL_MS)
         }
@@ -73,16 +75,13 @@ class OverlayService : Service() {
     private fun update() {
         if (!::controller.isInitialized) return
         val st = Prefs.state(this)
-        if (!st.enabled || !Settings.canDrawOverlays(this) || FilterAccessibilityService.running) {
+        if (!st.enabled || !Settings.canDrawOverlays(this)) {
             controller.hide()
-            PauseNotifier.update(this, null)
             stopSelf()
             return
         }
-        val pkg = Foreground.pkg
-        val pause = AppRules.shouldPause(this, pkg)
-        controller.apply(if (pause) st.copy(enabled = false) else st)
-        PauseNotifier.update(this, if (pause) pkg else null)
+        val active = AppRules.isActive(this, Foreground.pkg)
+        controller.apply(if (active) st else st.copy(enabled = false))
     }
 
     override fun onDestroy() {

@@ -18,22 +18,13 @@ class FilterTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val turnOn = !Prefs.state(this).enabled
-        if (turnOn && !Settings.canDrawOverlays(this) && !FilterAccessibilityService.running) {
+        if (turnOn && !Settings.canDrawOverlays(this)) {
             openApp()
             return
         }
-        if (!turnOn) offerAutoPause()
         Prefs.setEnabled(this, turnOn)
         if (!FilterManager.apply(this)) openApp()
         updateTile()
-    }
-
-    /** Filter wurde in einer App ausgeschaltet → vermutlich stört er dort. Auto-Pause anbieten. */
-    private fun offerAutoPause() {
-        val pkg = Foreground.pkg ?: ForegroundDetector.current(this) ?: return
-        if (pkg == packageName || AppRules.isIgnoredWindow(this, pkg)) return
-        if (AppRules.shouldPause(this, pkg) || AppRules.isLauncher(this, pkg)) return
-        PauseNotifier.suggest(this, pkg)
     }
 
     private fun updateTile() {

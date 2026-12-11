@@ -17,6 +17,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
@@ -31,9 +33,10 @@ class MainActivity : Activity() {
     private val muted = Color.parseColor("#9AA4AE")
 
     private val presets = listOf(
-        "Rot" to 0xFFFF0000.toInt(),
+        "Farben dämpfen" to 0xFF808080.toInt(),
         "Nachtlicht" to 0xFFFF8C00.toInt(),
         "Sepia" to 0xFF704214.toInt(),
+        "Rot" to 0xFFFF0000.toInt(),
         "Gelb" to 0xFFFFD200.toInt(),
         "Grün" to 0xFF00C853.toInt(),
         "Blau" to 0xFF2962FF.toInt(),
@@ -43,14 +46,14 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var statusText: TextView
-    private lateinit var a11yBtn: Button
     private lateinit var overlayBtn: Button
     private lateinit var enableSwitch: Switch
     private lateinit var preview: View
     private lateinit var rBar: SeekBar
     private lateinit var gBar: SeekBar
     private lateinit var bBar: SeekBar
-    private lateinit var pauseList: TextView
+    private lateinit var appsText: TextView
+    private lateinit var appsBtn: Button
     private lateinit var usageBtn: Button
     private var syncing = false
 
@@ -91,21 +94,16 @@ class MainActivity : Activity() {
             setTextColor(fg)
         })
         root.addView(TextView(this).apply {
-            text = "Farbfilter dauerhaft über dem ganzen Display"
+            text = "Farbfilter über dem Display – auch über Filme und Videos"
             setTextColor(muted)
             setPadding(0, 0, 0, dp(16))
         })
 
-        // --- Status / Berechtigungen ---
+        // --- Status / Berechtigung ---
         val status = section(root)
         statusText = TextView(this).apply { setTextColor(fg); textSize = 15f }
         status.addView(statusText)
-        a11yBtn = button("Bedienungshilfe aktivieren (empfohlen)") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Toast.makeText(this, "„MoDisplayColor – Farbfilter“ einschalten", Toast.LENGTH_LONG).show()
-        }
-        status.addView(a11yBtn)
-        overlayBtn = button("Overlay-Berechtigung erteilen") {
+        overlayBtn = button("Berechtigung „Über anderen Apps einblenden“ erteilen") {
             startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
@@ -127,16 +125,64 @@ class MainActivity : Activity() {
             topMargin = dp(12)
         })
 
+        // --- Wo färben? ---
+        val where = section(root)
+        where.addView(label("Wo färben?"))
+        val group = RadioGroup(this)
+        val modes = listOf(
+            AppRules.ALWAYS to "Überall",
+            AppRules.ONLY to "Nur in ausgewählten Apps (z. B. Videoplayer, Mediathek)",
+            AppRules.EXCEPT to "Überall außer in ausgewählten Apps",
+        )
+        val current = AppRules.mode(this)
+        modes.forEach { (key, title) ->
+            group.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = title
+                setTextColor(fg)
+                tag = key
+                isChecked = key == current
+            })
+        }
+        group.setOnCheckedChangeListener { g, id ->
+            val key = g.findViewById<RadioButton>(id)?.tag as? String ?: return@setOnCheckedChangeListener
+            prefs.edit().putString(AppRules.MODE, key).apply()
+            refreshApps()
+        }
+        where.addView(group)
+        appsText = TextView(this).apply {
+            setTextColor(fg)
+            textSize = 13f
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        where.addView(appsText)
+        appsBtn = button("Apps auswählen …") { showAppPicker() }
+        where.addView(appsBtn)
+        usageBtn = button("Nutzungszugriff erteilen (nötig, um die offene App zu erkennen)") {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            Toast.makeText(this, "MoDisplayColor auswählen und Zugriff erlauben", Toast.LENGTH_LONG).show()
+        }
+        where.addView(usageBtn)
+
         // --- Farben ---
         val colors = section(root)
         colors.addView(label("Farbe"))
-        presets.chunked(4).forEach { row ->
+        presets.chunked(3).forEach { row ->
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.forEach { (name, c) -> line.addView(chip(name, c), LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                setMargins(dp(3), dp(3), dp(3), dp(3))
-            }) }
+            row.forEach { (name, c) ->
+                line.addView(chip(name, c), LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
             colors.addView(line)
         }
+        colors.addView(TextView(this).apply {
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(0, dp(6), 0, 0)
+            text = "„Farben dämpfen“ legt ein neutrales Grau darüber: knallige Farben werden blasser, " +
+                "ohne dass sich der Farbton verschiebt. Mit „Farbstärke“ einstellen, wie stark."
+        })
         colors.addView(label("Eigene Farbe"))
         val col = prefs.getInt(Prefs.COLOR, Prefs.DEFAULT_COLOR)
         rBar = slider(colors, "Rot", 255, Color.red(col), "") { saveRgb() }
@@ -152,43 +198,12 @@ class MainActivity : Activity() {
         slider(strength, "Abdunkeln", 90, prefs.getInt(Prefs.DIM, 0), " %") {
             prefs.edit().putInt(Prefs.DIM, it).apply(); updatePreview()
         }
-
-        // --- Auto-Pause ---
-        val pause = section(root)
-        pause.addView(label("Auto-Pause (Banking & Co.)"))
-        pause.addView(TextView(this).apply {
+        strength.addView(TextView(this).apply {
             setTextColor(muted)
-            textSize = 13f
-            text = "Banking-, TAN- und Bezahl-Apps blockieren oft Eingaben, solange ein Overlay liegt. " +
-                "In diesen Apps pausiert der Filter automatisch und läuft danach weiter."
+            textSize = 12f
+            setPadding(0, dp(6), 0, 0)
+            text = "Ab Android 12 wirkt der Filter höchstens zu 80 %, damit Berührungen noch durchgehen."
         })
-        pause.addView(Switch(this).apply {
-            text = "Banking- & Finanz-Apps automatisch erkennen"
-            setTextColor(fg)
-            isChecked = AppRules.autoBanking(this@MainActivity)
-            setOnCheckedChangeListener { _, c ->
-                prefs.edit().putBoolean(AppRules.AUTO_BANKING, c).apply()
-                refreshPauseList()
-            }
-        })
-        pause.addView(Switch(this).apply {
-            text = "Benachrichtigung beim Pausieren"
-            setTextColor(fg)
-            isChecked = AppRules.notifyOnPause(this@MainActivity)
-            setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean(AppRules.NOTIFY_PAUSE, c).apply() }
-        })
-        pauseList = TextView(this).apply {
-            setTextColor(fg)
-            textSize = 13f
-            setPadding(0, dp(8), 0, dp(4))
-        }
-        pause.addView(pauseList)
-        pause.addView(button("Apps auswählen …") { showAppPicker() })
-        usageBtn = button("Nutzungszugriff erteilen (Auto-Pause im Overlay-Modus)") {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-            Toast.makeText(this, "MoDisplayColor auswählen und Zugriff erlauben", Toast.LENGTH_LONG).show()
-        }
-        pause.addView(usageBtn)
 
         // --- Optionen ---
         val opts = section(root)
@@ -203,10 +218,9 @@ class MainActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(10), 0, 0)
             text = "Tipp: Über die Schnelleinstellungen (Kachel „Farbfilter“) schaltest du den Filter " +
-                "von überall an und aus.\n\nHuawei/Honor: Unter Einstellungen → Akku → App-Start MoDisplayColor " +
-                "auf „Manuell verwalten“ stellen und alle drei Schalter an, sonst beendet EMUI den Filter.\n\n" +
-                "Stört der Filter in einer App, schalte ihn dort über die Kachel aus – du bekommst dann " +
-                "eine Benachrichtigung, um ihn in dieser App künftig automatisch zu pausieren."
+                "von überall an und aus.\n\nHuawei/Honor: Unter Einstellungen → Akku → App-Start " +
+                "MoDisplayColor auf „Manuell verwalten“ stellen und alle drei Schalter an, sonst beendet " +
+                "EMUI den Filter."
         })
 
         updatePreview()
@@ -295,9 +309,9 @@ class MainActivity : Activity() {
     }
 
     private fun onToggle(on: Boolean) {
-        if (on && !Settings.canDrawOverlays(this) && !FilterManager.isA11yEnabled(this)) {
+        if (on && !Settings.canDrawOverlays(this)) {
             enableSwitch.isChecked = false
-            Toast.makeText(this, "Bitte zuerst eine Berechtigung erteilen", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Bitte zuerst die Berechtigung erteilen", Toast.LENGTH_LONG).show()
             return
         }
         Prefs.setEnabled(this, on)
@@ -307,7 +321,7 @@ class MainActivity : Activity() {
 
     private fun updatePreview() {
         val st = Prefs.state(this)
-        val a = (st.windowAlpha() * 255).toInt().coerceIn(0, 255)
+        val a = (st.windowAlpha().coerceAtMost(OverlayService.MAX_ALPHA) * 255).toInt().coerceIn(0, 255)
         val c = st.drawColor()
         // Vorschau: Filter über einer weißen Fläche
         val r = Color.red(c) * a / 255 + 255 * (255 - a) / 255
@@ -320,49 +334,42 @@ class MainActivity : Activity() {
     }
 
     private fun refreshStatus() {
-        val a11y = FilterManager.isA11yEnabled(this)
         val overlay = Settings.canDrawOverlays(this)
-        statusText.text = when {
-            a11y -> "✅ Modus: Bedienungshilfe – deckt das komplette Display ab, auch Status- und Navigationsleiste."
-            overlay -> "✅ Modus: Overlay. Für die volle Abdeckung (Statusleiste, Sperrbildschirm) und mehr als 80 % " +
-                "Stärke zusätzlich die Bedienungshilfe aktivieren."
-            else -> "⚠️ Noch keine Berechtigung. Wähle einen der beiden Wege:"
-        }
-        a11yBtn.visibility = if (a11y) View.GONE else View.VISIBLE
-        overlayBtn.visibility = if (overlay || a11y) View.GONE else View.VISIBLE
-        usageBtn.visibility =
-            if (a11y || ForegroundDetector.hasAccess(this)) View.GONE else View.VISIBLE
+        statusText.text = if (overlay) "✅ Bereit" else "⚠️ Noch keine Berechtigung:"
+        overlayBtn.visibility = if (overlay) View.GONE else View.VISIBLE
         val en = prefs.getBoolean(Prefs.ENABLED, false)
         if (enableSwitch.isChecked != en) enableSwitch.isChecked = en
-        refreshPauseList()
+        refreshApps()
     }
 
-    private fun refreshPauseList() {
-        val names = AppRules.launcherApps(this)
-            .filter { AppRules.shouldPause(this, it.first) }
-            .map { it.second }
-        val detection = when {
-            FilterManager.isA11yEnabled(this) -> ""
-            ForegroundDetector.hasAccess(this) -> ""
-            else -> "\n⚠️ Für die Auto-Pause braucht es die Bedienungshilfe oder den Nutzungszugriff."
+    private fun refreshApps() {
+        val needsApps = AppRules.needsForeground(this)
+        appsBtn.visibility = if (needsApps) View.VISIBLE else View.GONE
+        usageBtn.visibility =
+            if (needsApps && !ForegroundDetector.hasAccess(this)) View.VISIBLE else View.GONE
+        if (!needsApps) {
+            appsText.text = ""
+            appsText.visibility = View.GONE
+            return
         }
-        pauseList.text = (if (names.isEmpty()) "Pausiert in: – (keine App ausgewählt)"
-        else "Pausiert in: " + names.joinToString(", ")) + detection
+        appsText.visibility = View.VISIBLE
+        val names = AppRules.selected(this).map { AppRules.label(this, it) }.sortedBy { it.lowercase() }
+        val prefix = if (AppRules.mode(this) == AppRules.ONLY) "Färbt nur in: " else "Färbt nicht in: "
+        appsText.text = if (names.isEmpty()) "$prefix– noch keine App ausgewählt"
+        else prefix + names.joinToString(", ")
     }
 
     private fun showAppPicker() {
+        val sel = AppRules.selected(this)
         val apps = AppRules.launcherApps(this)
-            .sortedWith(compareBy<Pair<String, String>>({ !AppRules.shouldPause(this, it.first) }, { it.second.lowercase() }))
-        val initial = BooleanArray(apps.size) { AppRules.shouldPause(this, apps[it].first) }
-        val checked = initial.copyOf()
+            .sortedWith(compareBy<Pair<String, String>>({ it.first !in sel }, { it.second.lowercase() }))
+        val checked = BooleanArray(apps.size) { apps[it].first in sel }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("In diesen Apps pausieren")
+            .setTitle("Apps auswählen")
             .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("Speichern") { _, _ ->
-                apps.forEachIndexed { i, (pkg, _) ->
-                    if (checked[i] != initial[i]) AppRules.setPaused(this, pkg, checked[i])
-                }
-                refreshPauseList()
+                AppRules.setSelected(this, apps.filterIndexed { i, _ -> checked[i] }.map { it.first }.toSet())
+                refreshApps()
             }
             .setNegativeButton("Abbrechen", null)
             .show()

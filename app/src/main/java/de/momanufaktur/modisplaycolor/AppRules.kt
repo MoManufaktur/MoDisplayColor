@@ -2,93 +2,47 @@ package de.momanufaktur.modisplaycolor
 
 import android.content.Context
 import android.content.Intent
-import android.view.inputmethod.InputMethodManager
 
-/** Aktuelle Vordergrund-App (vom Bedienungshilfe-Dienst oder per Nutzungszugriff ermittelt). */
+/** Zuletzt erkannte Vordergrund-App (per Nutzungszugriff). */
 object Foreground {
     @Volatile
     var pkg: String? = null
 }
 
 /**
- * Regeln, in welchen Apps der Filter automatisch pausiert.
- * Reihenfolge: manuell pausiert > manuell erlaubt > automatische Banking-Erkennung.
+ * Wo der Filter wirkt:
+ *  ALWAYS  – überall
+ *  ONLY    – nur in den ausgewählten Apps (z. B. Videoplayer, Mediathek)
+ *  EXCEPT  – überall außer in den ausgewählten Apps
  */
 object AppRules {
-    const val EXCLUDED = "excluded_apps"
-    const val ALLOWED = "allowed_apps"
-    const val AUTO_BANKING = "auto_banking"
-    const val NOTIFY_PAUSE = "notify_pause"
+    const val MODE = "app_mode"
+    const val SELECTED = "selected_apps"
 
-    // Teile von Paketnamen typischer Banking-, TAN-, Bezahl- und Krypto-Apps
-    private val KEYWORDS = listOf(
-        "bank", "sparkasse", "starfinanz", "fiduciagad", "pushtan", "phototan", "securego",
-        "tan2go", "paypal", "comdirect", "consors", "ingdiba", "number26", "dkb", "revolut",
-        "postbank", "commerzbank", "traderepublic", "scalable", "bitpanda", "coinbase",
-        "binance", "kraken", "klarna", "finanzguru", "elster",
-    )
+    const val ALWAYS = "always"
+    const val ONLY = "only"
+    const val EXCEPT = "except"
 
-    // Fenster, die die Vordergrund-App nicht wechseln (Benachrichtigungsleiste, Systemdialoge)
-    private val IGNORED = setOf("com.android.systemui", "android")
+    fun mode(c: Context): String = Prefs.get(c).getString(MODE, ALWAYS) ?: ALWAYS
 
-    private var imeCache: Set<String> = emptySet()
-    private var imeCacheTime = 0L
+    fun selected(c: Context): Set<String> =
+        Prefs.get(c).getStringSet(SELECTED, emptySet())?.toSet() ?: emptySet()
 
-    fun looksLikeBanking(pkg: String): Boolean {
-        val p = pkg.lowercase()
-        return KEYWORDS.any { p.contains(it) }
+    fun setSelected(c: Context, apps: Set<String>) {
+        Prefs.get(c).edit().putStringSet(SELECTED, apps).apply()
     }
 
-    fun excluded(c: Context): Set<String> =
-        Prefs.get(c).getStringSet(EXCLUDED, emptySet())?.toSet() ?: emptySet()
+    fun needsForeground(c: Context) = mode(c) != ALWAYS
 
-    fun allowed(c: Context): Set<String> =
-        Prefs.get(c).getStringSet(ALLOWED, emptySet())?.toSet() ?: emptySet()
-
-    fun autoBanking(c: Context) = Prefs.get(c).getBoolean(AUTO_BANKING, true)
-
-    fun notifyOnPause(c: Context) = Prefs.get(c).getBoolean(NOTIFY_PAUSE, true)
-
-    fun shouldPause(c: Context, pkg: String?): Boolean {
-        if (pkg == null || pkg == c.packageName) return false
-        if (pkg in excluded(c)) return true
-        if (pkg in allowed(c)) return false
-        return autoBanking(c) && looksLikeBanking(pkg)
-    }
-
-    /** Setzt für eine App fest: pausieren (true) oder trotzdem filtern (false). */
-    fun setPaused(c: Context, pkg: String, pause: Boolean) {
-        val ex = excluded(c).toMutableSet()
-        val al = allowed(c).toMutableSet()
-        if (pause) {
-            ex += pkg
-            al -= pkg
-        } else {
-            ex -= pkg
-            if (looksLikeBanking(pkg)) al += pkg
+    /** Soll der Filter bei dieser Vordergrund-App sichtbar sein? */
+    fun isActive(c: Context, pkg: String?): Boolean {
+        // In MoDisplayColor selbst immer zeigen, damit man die Wirkung beim Einstellen sieht
+        if (pkg == c.packageName) return true
+        return when (mode(c)) {
+            ONLY -> pkg != null && pkg in selected(c)
+            EXCEPT -> pkg == null || pkg !in selected(c)
+            else -> true
         }
-        Prefs.get(c).edit().putStringSet(EXCLUDED, ex).putStringSet(ALLOWED, al).apply()
-    }
-
-    /** Tastatur, Benachrichtigungsleiste usw. sollen die Pause nicht aufheben. */
-    fun isIgnoredWindow(c: Context, pkg: String): Boolean {
-        if (pkg in IGNORED) return true
-        val now = System.currentTimeMillis()
-        if (now - imeCacheTime > 60_000) {
-            imeCache = try {
-                c.getSystemService(InputMethodManager::class.java)
-                    ?.inputMethodList?.map { it.packageName }?.toSet() ?: emptySet()
-            } catch (_: Exception) {
-                emptySet()
-            }
-            imeCacheTime = now
-        }
-        return pkg in imeCache
-    }
-
-    fun isLauncher(c: Context, pkg: String): Boolean {
-        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        return c.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName == pkg
     }
 
     fun label(c: Context, pkg: String): String = try {
