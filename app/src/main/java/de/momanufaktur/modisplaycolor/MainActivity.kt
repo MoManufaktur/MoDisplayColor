@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private lateinit var bioSwitch: Switch
     private var lockShown = false
     private var launchedExternal = false
+    private var donateChecked = false
 
     companion object {
         // überlebt Drehen des Displays, nicht aber das Verlassen der App
@@ -83,6 +84,8 @@ class MainActivity : Activity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         Stats.inc(this, "app_geoeffnet")
+        Donate.beforeExternal = { launchedExternal = true }
+        donateChecked = savedInstanceState != null
         mainView = buildUi()
         // Bei aktiver Sperre die Einstellungen gar nicht erst kurz anzeigen
         if (!ParentLock.isEnabled(this) || unlocked) setContentView(mainView)
@@ -107,6 +110,14 @@ class MainActivity : Activity() {
             setContentView(mainView)
         }
         refreshStatus()
+        onMainShown()
+    }
+
+    /** Spenden-Popup erst zeigen, wenn die Einstellungen sichtbar (also entsperrt) sind. */
+    private fun onMainShown() {
+        if (donateChecked) return
+        donateChecked = true
+        Donate.maybeShow(this)
     }
 
     override fun onStop() {
@@ -196,6 +207,7 @@ class MainActivity : Activity() {
         lockShown = false
         setContentView(mainView)
         refreshStatus()
+        onMainShown()
     }
 
     private fun invalidatedText() =
@@ -504,6 +516,44 @@ class MainActivity : Activity() {
 
         // --- Elternsperre ---
         buildLockSection(root)
+
+        // --- Unterstützen ---
+        val support = section(root)
+        support.addView(label("💛 Unterstützen"))
+        support.addView(TextView(this).apply {
+            setTextColor(muted)
+            textSize = 13f
+            text = "MoDisplayColor ist Open Source, kostenlos und werbefrei – das Projekt lebt von Spenden."
+        })
+        val donateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        donateRow.addView(TextView(this).apply {
+            text = "💛 Spenden"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.BLACK)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(22), dp(20), dp(22), dp(20))
+            background = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(Color.parseColor("#FFC93C")) }
+            isClickable = true
+            Donate.attachGesture(this@MainActivity, this)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        donateRow.addView(TextView(this).apply {
+            text = "GitHub"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(fg)
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(28).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(1), muted)
+            }
+            setOnClickListener { Donate.open(this@MainActivity, Donate.GITHUB_URL) }
+        })
+        support.addView(donateRow)
 
         // --- Optionen ---
         val opts = section(root)

@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Optional: erkennen, welche App offen ist („Nur in ausgewählten Apps färben").
          Wird vom Nutzer in den Einstellungen unter „Nutzungszugriff" erteilt. -->

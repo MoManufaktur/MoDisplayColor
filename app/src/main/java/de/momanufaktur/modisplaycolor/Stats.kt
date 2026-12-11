@@ -70,6 +70,8 @@ object Stats {
         "passwort_falsch" to "Falsches Passwort",
         "dienst_start" to "Filter-Dienst gestartet",
         "neustart_geraet" to "Automatischer Start nach Neustart",
+        "spenden_popup" to "Spenden-Hinweis angezeigt",
+        "spenden_geoeffnet" to "Spenden-Seite geöffnet",
     )
 
     /** Zeit-Zähler werden in Millisekunden gespeichert. */
