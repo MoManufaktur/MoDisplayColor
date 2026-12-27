@@ -112,8 +112,33 @@ class MainActivity : Activity() {
             lockShown = false
             setContentView(mainView)
         }
+        resumeFromExit()
         refreshStatus()
         onMainShown()
+    }
+
+    /** EXIT: nach Eltern-Bestätigung alles beenden und die App schließen. */
+    private fun askExit() {
+        ParentGate.confirm(
+            this,
+            "MoDisplayColor beenden?",
+            "Filter, Statistik und Benachrichtigung werden komplett beendet – bis die App wieder geöffnet wird.",
+            onOk = {
+                ParentGate.exitEverything(this)
+                unlocked = false
+                toast("MoDisplayColor beendet")
+                finishAndRemoveTask()
+            },
+            onCancel = { Stats.inc(this, "exit_abgelehnt") }
+        )
+    }
+
+    /** Nach EXIT: Beim nächsten (entsperrten) Öffnen läuft alles wieder wie eingestellt. */
+    private fun resumeFromExit() {
+        if (!Prefs.isExited(this)) return
+        Prefs.setExited(this, false)
+        FilterManager.apply(this)
+        toast("MoDisplayColor läuft wieder")
     }
 
     /** Spenden-Popup erst zeigen, wenn die Einstellungen sichtbar (also entsperrt) sind. */
@@ -257,6 +282,7 @@ class MainActivity : Activity() {
         unlocked = true
         lockShown = false
         setContentView(mainView)
+        resumeFromExit()
         refreshStatus()
         onMainShown()
     }
@@ -442,8 +468,20 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "Farbfilter über dem Display – auch über Filme und Videos"
             setTextColor(muted)
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(8))
         })
+        root.addView(Button(this).apply {
+            text = "⏻  EXIT – alles beenden"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#8E1D3B"))
+            }
+            setOnClickListener { askExit() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { bottomMargin = dp(16) })
 
         // --- Status / Berechtigung ---
         val status = section(root)

@@ -64,6 +64,11 @@ object Prefs {
     fun autostart(c: Context): Boolean = get(c).getBoolean(AUTOSTART, true)
 
     const val PRESET = "preset_name"
+    const val EXITED = "exited"
+
+    /** Mit EXIT komplett beendet – nichts läuft, bis die App wieder geöffnet (und entsperrt) wird. */
+    fun isExited(c: Context) = get(c).getBoolean(EXITED, false)
+    fun setExited(c: Context, v: Boolean) { get(c).edit().putBoolean(EXITED, v).apply() }
 
     /** Name der gewählten Färbung (Vorlage oder „Eigene“). */
     fun presetName(c: Context): String = get(c).getString(PRESET, null) ?: "Nachtlicht"

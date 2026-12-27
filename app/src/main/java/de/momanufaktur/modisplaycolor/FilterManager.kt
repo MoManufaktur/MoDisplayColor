@@ -10,6 +10,10 @@ object FilterManager {
     /** @return false, wenn der Filter an sein soll, aber nicht gestartet werden konnte. */
     fun apply(ctx: Context): Boolean {
         val c = ctx.applicationContext
+        if (Prefs.isExited(c)) {
+            OverlayService.stop(c)
+            return true
+        }
         val st = Prefs.state(c)
         val canDraw = Settings.canDrawOverlays(c)
         val wantFilter = st.enabled && canDraw

@@ -57,7 +57,7 @@ class OverlayService : Service() {
             // Display aus → keine App im Vordergrund (Sitzung endet)
             val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
             val current = if (interactive && ForegroundDetector.hasAccess(ctx)) Foreground.pkg else null
-            tracker.tick(current)
+            tracker.tick(current, interactive)
             // Selbstheilung + Zufallsvergleich: Overlay passend setzen
             update()
             handler.postDelayed(this, POLL_MS)
@@ -65,9 +65,9 @@ class OverlayService : Service() {
     }
 
     /** Dienst wird gebraucht für den Filter und/oder die Statistik. */
-    private fun needed(st: FilterState): Boolean =
+    private fun needed(st: FilterState): Boolean = !Prefs.isExited(this) && (
         (st.enabled && Settings.canDrawOverlays(this)) ||
-            (Stats.trackingEnabled(this) && ForegroundDetector.hasAccess(this))
+            (Stats.trackingEnabled(this) && ForegroundDetector.hasAccess(this)))
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -181,6 +181,17 @@ class OverlayService : Service() {
                 ).build()
             )
         }
+        // EXIT: komplett beenden (mit Passwort, falls Elternsperre aktiv)
+        val exit = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, ExitActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        b.addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_filter), "EXIT", exit
+            ).build()
+        )
         return b.build()
     }
 }

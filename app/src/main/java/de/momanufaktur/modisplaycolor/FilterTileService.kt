@@ -19,6 +19,11 @@ class FilterTileService : TileService() {
         super.onClick()
         val turnOn = !Prefs.state(this).enabled
         Stats.inc(this, "kachel")
+        // Nach EXIT: erst die App öffnen (ggf. mit Passwort), dann läuft alles wieder
+        if (Prefs.isExited(this)) {
+            openApp()
+            return
+        }
         // Elternsperre: Ausschalten nur über die App mit Passwort
         if (!turnOn && ParentLock.isEnabled(this)) {
             Stats.inc(this, "kachel_gesperrt")

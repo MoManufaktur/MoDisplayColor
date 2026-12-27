@@ -47,6 +47,14 @@
         </activity>
 
         <activity
+            android:name=".ExitActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity="de.momanufaktur.modisplaycolor.exit"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".ColorInfoActivity"
             android:exported="false"
             android:label="Wie wirken Farben?" />
@@ -72,6 +80,17 @@
             android:exported="true"
             android:icon="@drawable/ic_filter"
             android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".ExitTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_exit"
+            android:label="@string/exit_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

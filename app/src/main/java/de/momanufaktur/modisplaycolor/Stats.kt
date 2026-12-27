@@ -16,6 +16,30 @@ import kotlin.random.Random
 object Stats {
     const val TRACKING = "stats_tracking"
     const val RANDOM_MODE = "random_mode"
+    const val RANDOM_VARIANT = "random_variant"
+
+    // Wann neu gelost wird
+    const val V_SESSION = "session"   // jedes Öffnen einer App und nach Display aus/an
+    const val V_APP = "app"           // nur beim Wechsel in eine andere App
+    const val V_SCREEN = "screen"     // einmal pro Display-Einschalten
+    const val V_DAY = "day"           // einmal pro Kalendertag
+
+    val VARIANTS = listOf(
+        V_SESSION to "Pro Sitzung – bei jedem Öffnen einer App und nach Display aus/an",
+        V_APP to "Pro App-Wechsel – Display aus/an behält das Ergebnis",
+        V_SCREEN to "Pro Display-Einschalten – gilt für alle Apps bis zum Ausschalten",
+        V_DAY to "Pro Tag – ein ganzer Tag mit oder ohne Filter",
+    )
+
+    fun randomVariant(c: Context) = Prefs.get(c).getString(RANDOM_VARIANT, V_SESSION) ?: V_SESSION
+
+    fun variantShort(v: String?) = when (v) {
+        V_APP -> "App-Wechsel"
+        V_SCREEN -> "Display-Einschalten"
+        V_DAY -> "Tag"
+        V_SESSION -> "Sitzung"
+        else -> ""
+    }
 
     // Zufallsgruppe einer Sitzung
     const val ARM_NONE = 0
@@ -46,6 +70,7 @@ object Stats {
     /** Lesbare Bezeichnung eines Zählers. */
     fun counterLabel(key: String): String = when {
         key.startsWith("farbwahl_") -> "Färbung gewählt: " + key.removePrefix("farbwahl_")
+        key.startsWith("zufall_variante_") -> "Zufalls-Variante gewählt: " + key.removePrefix("zufall_variante_")
         else -> LABELS[key] ?: key
     }
 
@@ -72,6 +97,8 @@ object Stats {
         "neustart_geraet" to "Automatischer Start nach Neustart",
         "spenden_popup" to "Spenden-Hinweis angezeigt",
         "spenden_geoeffnet" to "Spenden-Seite geöffnet",
+        "exit" to "Mit EXIT komplett beendet",
+        "exit_abgelehnt" to "EXIT: Passwort falsch / abgebrochen",
     )
 
     /** Zeit-Zähler werden in Millisekunden gespeichert. */
@@ -83,7 +110,7 @@ object Stats {
 
     fun db(c: Context): Db = helper ?: Db(c.applicationContext).also { helper = it }
 
-    class Db(c: Context) : SQLiteOpenHelper(c, "stats.db", null, 1) {
+    class Db(c: Context) : SQLiteOpenHelper(c, "stats.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 """CREATE TABLE sessions (
@@ -96,13 +123,16 @@ object Stats {
                     color INTEGER,
                     intensity INTEGER,
                     dim INTEGER,
-                    arm INTEGER NOT NULL DEFAULT 0
+                    arm INTEGER NOT NULL DEFAULT 0,
+                    variant TEXT
                 )"""
             )
             db.execSQL("CREATE INDEX idx_start ON sessions(start)")
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) db.execSQL("ALTER TABLE sessions ADD COLUMN variant TEXT")
+        }
     }
 
     // ---------- Sitzungs-Tracker (läuft im OverlayService, Takt 1 s) ----------
@@ -122,14 +152,25 @@ object Stats {
         var arm = ARM_NONE
             private set
 
+        // Zustand für die Los-Varianten
+        private var lastRealPkg: String? = null
+        private var appArm = ARM_NONE
+        private var screenEpoch = 0
+        private var screenArmEpoch = -1
+        private var screenArm = ARM_NONE
+        private var wasInteractive = true
+        private var armVariant: String? = null
+
         /** Ob der Filter in der letzten Sekunde sichtbar war (setzt der Dienst). */
         var visible = false
 
         /** Darf der Filter in dieser Sitzung gezeigt werden? (Zufallsvergleich) */
         fun filterAllowed() = arm != ARM_OFF
 
-        fun tick(current: String?) {
+        fun tick(current: String?, interactive: Boolean = true) {
             val now = SystemClock.elapsedRealtime()
+            if (wasInteractive && !interactive) screenEpoch++ // Display ging aus
+            wasInteractive = interactive
             if (current != pkg) {
                 finish()
                 begin(current, now)
@@ -158,11 +199,49 @@ object Stats {
             filteredMs = 0
             preset = null
             arm = ARM_NONE
+            armVariant = null
             if (p == null) return
+            val switched = p != lastRealPkg
+            lastRealPkg = p
             val st = Prefs.state(c)
             if (randomMode(c) && st.enabled && countable(p) && AppRules.isActive(c, p)) {
-                arm = if (Random.nextBoolean()) ARM_ON else ARM_OFF
+                val v = randomVariant(c)
+                armVariant = v
+                arm = when (v) {
+                    V_APP -> {
+                        if (switched || appArm == ARM_NONE) appArm = draw()
+                        appArm
+                    }
+                    V_SCREEN -> {
+                        if (screenArmEpoch != screenEpoch || screenArm == ARM_NONE) {
+                            screenArm = draw()
+                            screenArmEpoch = screenEpoch
+                        }
+                        screenArm
+                    }
+                    V_DAY -> dayArm()
+                    else -> draw()
+                }
             }
+        }
+
+        private fun draw() = if (Random.nextBoolean()) ARM_ON else ARM_OFF
+
+        /** Eine Entscheidung pro Kalendertag, gespeichert (übersteht Neustarts). */
+        private fun dayArm(): Int {
+            val p = Prefs.get(c)
+            val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.GERMANY).format(java.util.Date())
+            if (p.getString("random_day", null) != today || p.getInt("random_day_arm", ARM_NONE) == ARM_NONE) {
+                p.edit().putString("random_day", today).putInt("random_day_arm", draw()).apply()
+            }
+            return p.getInt("random_day_arm", ARM_OFF)
+        }
+
+        /** Heutige Tages-Entscheidung (für die Anzeige), ARM_NONE wenn noch nicht gelost. */
+        fun todayArm(): Int {
+            val p = Prefs.get(c)
+            val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.GERMANY).format(java.util.Date())
+            return if (p.getString("random_day", null) == today) p.getInt("random_day_arm", ARM_NONE) else ARM_NONE
         }
 
         private fun countable(p: String) = p != c.packageName && !AppRules.isLauncher(c, p)
@@ -182,6 +261,7 @@ object Stats {
                 put("intensity", intensity)
                 put("dim", dim)
                 put("arm", arm)
+                put("variant", armVariant)
             }
             try {
                 db(c).writableDatabase.insert("sessions", null, v)
@@ -267,10 +347,10 @@ object Stats {
 
     /** Alle Sitzungen seit [since] als CSV (für Export). */
     fun csv(c: Context, since: Long): String {
-        val sb = StringBuilder("app;paket;start;dauer_s;mit_filter_s;faerbung;farbe;staerke_prozent;abdunkeln_prozent;zufallsgruppe\n")
+        val sb = StringBuilder("app;paket;start;dauer_s;mit_filter_s;faerbung;farbe;staerke_prozent;abdunkeln_prozent;zufallsgruppe;zufallsvariante\n")
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.GERMANY)
         db(c).readableDatabase.rawQuery(
-            "SELECT pkg,start,total_ms,filtered_ms,preset,color,intensity,dim,arm FROM sessions WHERE start >= ? ORDER BY start",
+            "SELECT pkg,start,total_ms,filtered_ms,preset,color,intensity,dim,arm,variant FROM sessions WHERE start >= ? ORDER BY start",
             arrayOf(since.toString())
         ).use { cur ->
             while (cur.moveToNext()) {
@@ -284,7 +364,8 @@ object Stats {
                     .append(String.format("#%06X", cur.getInt(5) and 0xFFFFFF)).append(';')
                     .append(cur.getInt(6)).append(';')
                     .append(cur.getInt(7)).append(';')
-                    .append(arm).append('\n')
+                    .append(arm).append(';')
+                    .append(variantShort(if (cur.isNull(9)) null else cur.getString(9))).append('\n')
             }
         }
         return sb.toString()

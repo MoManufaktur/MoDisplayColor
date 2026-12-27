@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">MoDisplayColor</string>
     <string name="tile_label">Farbfilter</string>
+    <string name="exit_tile_label">MoDisplayColor beenden</string>
 </resources>

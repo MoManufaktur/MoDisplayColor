@@ -12,6 +12,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -183,10 +185,41 @@ class StatsActivity : Activity() {
         val on = Stats.randomMode(this)
         val c = Stats.allCounters(this)
         s.addView(text(
-            "Bei jedem Öffnen einer App, in der sonst gefärbt würde, entscheidet der Zufall (50 : 50), " +
-                "ob der Filter in dieser Sitzung an ist. So lassen sich „mit“ und „ohne“ fair vergleichen – " +
-                "unabhängig von Tageszeit, Laune oder Film.", muted, 13f
+            "In Apps, in denen sonst gefärbt würde, entscheidet der Zufall (50 : 50), ob der Filter an ist. " +
+                "So lassen sich „mit“ und „ohne“ fair vergleichen – unabhängig von Tageszeit, Laune oder Film.",
+            muted, 13f
         ))
+        s.addView(text("Wann wird neu gelost?", fg, 14f, bold = true).apply { setPadding(0, dp(8), 0, 0) })
+        val group = RadioGroup(this)
+        val current = Stats.randomVariant(this)
+        Stats.VARIANTS.forEach { (key, title) ->
+            group.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = title
+                setTextColor(fg)
+                textSize = 13f
+                tag = key
+                isChecked = key == current
+                minHeight = dp(44)
+            })
+        }
+        group.setOnCheckedChangeListener { g, id ->
+            val key = g.findViewById<RadioButton>(id)?.tag as? String ?: return@setOnCheckedChangeListener
+            Prefs.get(this).edit().putString(Stats.RANDOM_VARIANT, key).apply()
+            Stats.inc(this, "zufall_variante_" + Stats.variantShort(key))
+            render()
+        }
+        s.addView(group)
+        if (current == Stats.V_DAY && on) {
+            val today = Stats.Tracker(this).todayArm()
+            s.addView(text(
+                when (today) {
+                    Stats.ARM_ON -> "Heute: mit Filter"
+                    Stats.ARM_OFF -> "Heute: ohne Filter"
+                    else -> "Heute wird beim ersten Öffnen einer Film-App gelost."
+                }, accent, 13f, bold = true
+            ))
+        }
         s.addView(text(
             if (on) "Läuft · bisher ${c["zufall_mit"] ?: 0}× mit, ${c["zufall_ohne"] ?: 0}× ohne Filter"
             else "Aus", if (on) good else fg, 14f, bold = true
